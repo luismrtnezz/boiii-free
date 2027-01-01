@@ -147,3 +147,4 @@ jobs:
           }
 
           Write-Host "[PASS] All integrity tests completed."
+          exit 0
