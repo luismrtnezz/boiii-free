@@ -51,6 +51,7 @@ jobs:
         run: ninja Release_x64 -Cbuild
 
       - name: Generate build provenance
+        id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: build/bin/x64/Release/boiii.exe
@@ -86,3 +87,63 @@ jobs:
           }
 
           Write-Host "[PASS] Build provenance verified."
+
+      - name: Verify attestation integrity
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          $Binary = 'build/bin/x64/Release/boiii.exe'
+          $Signer = "$env:GITHUB_REPOSITORY/.github/workflows/test-release-provenance.yml"
+          $Bundle = $env:ATTESTATION_BUNDLE
+
+          if (-not (Test-Path -LiteralPath $Bundle)) {
+            throw 'Attestation bundle not found.'
+          }
+
+          $VerifyArgs = @(
+            '--repo', $env:GITHUB_REPOSITORY,
+            '--signer-workflow', $Signer,
+            '--source-digest', $env:GITHUB_SHA,
+            '--source-ref', $env:GITHUB_REF,
+            '--bundle', $Bundle
+          )
+
+          Write-Host "=== TEST 1: ORIGINAL ARTIFACT ==="
+
+          gh attestation verify $Binary @VerifyArgs
+
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Original artifact verification failed.'
+          }
+
+          Write-Host "[PASS] Original artifact verified."
+          Write-Host "[PASS] Source commit and ref verified."
+
+          Write-Host "=== TEST 2: UNRELATED FILE ==="
+
+          $Fixture = Join-Path $env:RUNNER_TEMP 'integrity-test.txt'
+
+          try {
+            [System.IO.File]::WriteAllText(
+              $Fixture,
+              'Unrelated artifact used for integrity verification.'
+            )
+
+            gh attestation verify $Fixture @VerifyArgs
+
+            if ($LASTEXITCODE -eq 0) {
+              throw 'Integrity failure: unrelated file accepted.'
+            }
+
+            Write-Host "[PASS] Unrelated artifact rejected."
+          }
+          finally {
+            Remove-Item -LiteralPath $Fixture -ErrorAction SilentlyContinue
+          }
+
+          Write-Host "[PASS] All integrity tests completed."
